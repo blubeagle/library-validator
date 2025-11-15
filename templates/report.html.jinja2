@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Security Scan Report - {{ repo_url }}</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            line-height: 1.6;
+            color: #333;
+            background: #f5f5f5;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            padding: 40px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+
+        .header {
+            border-bottom: 3px solid #2563eb;
+            padding-bottom: 20px;
+            margin-bottom: 30px;
+        }
+
+        h1 {
+            color: #1e40af;
+            font-size: 2em;
+            margin-bottom: 15px;
+        }
+
+        .metadata {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 15px;
+            background: #f8fafc;
+            padding: 20px;
+            border-radius: 6px;
+            margin-top: 20px;
+        }
+
+        .metadata-item {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .metadata-label {
+            font-weight: 600;
+            color: #64748b;
+            font-size: 0.875em;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .metadata-value {
+            color: #1e293b;
+            font-size: 1.1em;
+            margin-top: 5px;
+            word-break: break-all;
+        }
+
+        .risk-badge {
+            display: inline-block;
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-weight: 700;
+            font-size: 1.2em;
+        }
+
+        .risk-critical { background: #dc2626; color: white; }
+        .risk-high { background: #ea580c; color: white; }
+        .risk-medium { background: #f59e0b; color: white; }
+        .risk-low { background: #10b981; color: white; }
+
+        details {
+            margin: 20px 0;
+            border: 1px solid #e2e8f0;
+            border-radius: 6px;
+            overflow: hidden;
+        }
+
+        summary {
+            padding: 18px 20px;
+            background: #f8fafc;
+            cursor: pointer;
+            font-weight: 600;
+            font-size: 1.1em;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            transition: background 0.2s;
+        }
+
+        summary:hover {
+            background: #f1f5f9;
+        }
+
+        details[open] summary {
+            background: #e0e7ff;
+            border-bottom: 1px solid #c7d2fe;
+        }
+
+        .scanner-title {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .scanner-time {
+            color: #64748b;
+            font-size: 0.9em;
+            font-weight: 400;
+        }
+
+        .scanner-status {
+            display: inline-block;
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            margin-right: 8px;
+        }
+
+        .status-success { background: #10b981; }
+        .status-warning { background: #f59e0b; }
+        .status-error { background: #dc2626; }
+
+        .scanner-content {
+            padding: 25px;
+            background: white;
+        }
+
+        .findings-summary {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+            gap: 15px;
+            margin-bottom: 20px;
+        }
+
+        .finding-card {
+            background: #f8fafc;
+            padding: 15px;
+            border-radius: 6px;
+            border-left: 4px solid #94a3b8;
+        }
+
+        .finding-card.critical { border-left-color: #dc2626; }
+        .finding-card.high { border-left-color: #ea580c; }
+        .finding-card.medium { border-left-color: #f59e0b; }
+        .finding-card.low { border-left-color: #84cc16; }
+
+        .finding-count {
+            font-size: 2em;
+            font-weight: 700;
+            color: #1e293b;
+        }
+
+        .finding-label {
+            color: #64748b;
+            font-size: 0.875em;
+            text-transform: uppercase;
+        }
+
+        .vulnerability-list {
+            margin-top: 15px;
+        }
+
+        .vulnerability-item {
+            padding: 12px;
+            background: #fafafa;
+            border-left: 3px solid #cbd5e1;
+            margin-bottom: 10px;
+            font-family: 'Courier New', monospace;
+            font-size: 0.9em;
+        }
+
+        .data-leakage-section {
+            margin: 40px 0;
+            padding: 25px;
+            background: #fef2f2;
+            border: 2px solid #fca5a5;
+            border-radius: 8px;
+        }
+
+        .data-leakage-section h2 {
+            color: #991b1b;
+            margin-bottom: 15px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .warning-icon {
+            font-size: 1.5em;
+        }
+
+        .leakage-item {
+            background: white;
+            padding: 15px;
+            margin: 10px 0;
+            border-radius: 6px;
+            border-left: 4px solid #dc2626;
+        }
+
+        .leakage-type {
+            font-weight: 600;
+            color: #7c2d12;
+            margin-bottom: 5px;
+        }
+
+        .leakage-details {
+            color: #57534e;
+            font-size: 0.95em;
+        }
+
+        .chart-section {
+            margin: 40px 0;
+            padding: 30px;
+            background: #f8fafc;
+            border-radius: 8px;
+        }
+
+        .chart-section h2 {
+            text-align: center;
+            color: #1e40af;
+            margin-bottom: 30px;
+        }
+
+        .chart-container {
+            max-width: 500px;
+            margin: 0 auto;
+        }
+
+        .no-findings {
+            color: #059669;
+            font-style: italic;
+            padding: 15px;
+            background: #d1fae5;
+            border-radius: 6px;
+        }
+
+        /* Nested details styling for findings list */
+        .scanner-content details {
+            margin-top: 15px;
+        }
+
+        .scanner-content details summary {
+            cursor: pointer;
+            padding: 10px;
+            background: #f1f5f9;
+            border-radius: 4px;
+            font-weight: 600;
+            list-style: none;
+            position: relative;
+            padding-left: 30px;
+        }
+
+        .scanner-content details summary::-webkit-details-marker {
+            display: none;
+        }
+
+        .scanner-content details summary::before {
+            content: '▶';
+            position: absolute;
+            left: 10px;
+            transition: transform 0.2s;
+            color: #64748b;
+        }
+
+        .scanner-content details[open] summary::before {
+            transform: rotate(90deg);
+        }
+
+        .scanner-content details summary:hover {
+            background: #e2e8f0;
+        }
+
+        hr {
+            border: none;
+            border-top: 2px solid #e2e8f0;
+            margin: 40px 0;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🔒 Security Scan Report</h1>
+
+            <div class="metadata">
+                <div class="metadata-item">
+                    <span class="metadata-label">Date</span>
+                    <span class="metadata-value">{{ scan_date }}</span>
+                </div>
+                <div class="metadata-item">
+                    <span class="metadata-label">Time</span>
+                    <span class="metadata-value">{{ scan_time }}</span>
+                </div>
+                <div class="metadata-item">
+                    <span class="metadata-label">Repository URL</span>
+                    <span class="metadata-value">{{ repo_url }}</span>
+                </div>
+                <div class="metadata-item">
+                    <span class="metadata-label">Risk Level</span>
+                    <span class="metadata-value">
+                        <span class="risk-badge risk-{{ risk_level|lower }}">{{ risk_level }}</span>
+                    </span>
+                </div>
+                <div class="metadata-item">
+                    <span class="metadata-label">Risk Score</span>
+                    <span class="metadata-value">{{ risk_score }}/100</span>
+                </div>
+                <div class="metadata-item">
+                    <span class="metadata-label">Total Duration</span>
+                    <span class="metadata-value">{{ total_duration }}s</span>
+                </div>
+            </div>
+        </div>
+
+        <hr>
+
+        <!-- Scanner Results -->
+        <h2 style="margin-bottom: 20px; color: #1e40af;">📊 Scanner Results</h2>
+
+        {% for scanner in scanners %}
+        <details {% if scanner.has_findings %}open{% endif %}>
+            <summary>
+                <div class="scanner-title">
+                    <span class="scanner-status status-{{ scanner.status }}"></span>
+                    <span>{{ scanner.name }}</span>
+                    <span class="scanner-time">{{ scanner.duration }}s</span>
+                </div>
+            </summary>
+            <div class="scanner-content">
+                {% if scanner.findings_count > 0 %}
+                    <div class="findings-summary">
+                        {% if scanner.critical is defined %}
+                        <div class="finding-card critical">
+                            <div class="finding-count">{{ scanner.critical }}</div>
+                            <div class="finding-label">Critical</div>
+                        </div>
+                        {% endif %}
+                        {% if scanner.high is defined %}
+                        <div class="finding-card high">
+                            <div class="finding-count">{{ scanner.high }}</div>
+                            <div class="finding-label">High</div>
+                        </div>
+                        {% endif %}
+                        {% if scanner.medium is defined %}
+                        <div class="finding-card medium">
+                            <div class="finding-count">{{ scanner.medium }}</div>
+                            <div class="finding-label">Medium</div>
+                        </div>
+                        {% endif %}
+                        {% if scanner.low is defined %}
+                        <div class="finding-card low">
+                            <div class="finding-count">{{ scanner.low }}</div>
+                            <div class="finding-label">Low</div>
+                        </div>
+                        {% endif %}
+                        <div class="finding-card">
+                            <div class="finding-count">{{ scanner.findings_count }}</div>
+                            <div class="finding-label">Total</div>
+                        </div>
+                    </div>
+
+                    {% if scanner.summary %}
+                    <p><strong>Summary:</strong> {{ scanner.summary }}</p>
+                    {% endif %}
+
+                    {% if scanner.samples %}
+                    <details>
+                        <summary>
+                            All Findings ({{ scanner.samples|length }})
+                        </summary>
+                        <div class="vulnerability-list" style="margin-top: 10px;">
+                            {% for sample in scanner.samples %}
+                            <div class="vulnerability-item">{{ sample }}</div>
+                            {% endfor %}
+                        </div>
+                    </details>
+                    {% endif %}
+                {% else %}
+                    <div class="no-findings">✓ No issues found</div>
+                {% endif %}
+            </div>
+        </details>
+        {% endfor %}
+
+        <hr>
+
+        <!-- Data Leakage Section -->
+        {% if data_leakage_risks|length > 0 %}
+        <div class="data-leakage-section">
+            <h2>
+                <span class="warning-icon">⚠️</span>
+                Data Leakage Risks
+            </h2>
+            <p style="margin-bottom: 20px; color: #7c2d12;">
+                The following potential data leakage issues were identified that could compromise security if this repository is used:
+            </p>
+
+            {% for risk in data_leakage_risks %}
+            <div class="leakage-item">
+                <div class="leakage-type">{{ risk.type }}</div>
+                <div class="leakage-details">{{ risk.description }}</div>
+                {% if risk.file %}
+                <div class="leakage-details" style="margin-top: 5px;">
+                    <strong>Location:</strong> {{ risk.file }}:{{ risk.line }}
+                </div>
+                {% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div style="background: #d1fae5; padding: 20px; border-radius: 8px; border: 2px solid #10b981;">
+            <h2 style="color: #065f46; margin-bottom: 10px;">✓ No Data Leakage Detected</h2>
+            <p style="color: #047857;">No hardcoded secrets or credentials were found that could lead to data leakage.</p>
+        </div>
+        {% endif %}
+
+        <hr>
+
+        <!-- Pie Chart -->
+        <div class="chart-section">
+            <h2>📈 Vulnerability Distribution by Severity</h2>
+            <div class="chart-container">
+                <canvas id="severityChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const ctx = document.getElementById('severityChart').getContext('2d');
+        const severityData = {{ severity_data|tojson }};
+
+        new Chart(ctx, {
+            type: 'pie',
+            data: {
+                labels: ['Critical', 'High', 'Medium', 'Low', 'Info'],
+                datasets: [{
+                    data: [
+                        severityData.critical || 0,
+                        severityData.high || 0,
+                        severityData.medium || 0,
+                        severityData.low || 0,
+                        severityData.info || 0
+                    ],
+                    backgroundColor: [
+                        '#dc2626',
+                        '#ea580c',
+                        '#f59e0b',
+                        '#84cc16',
+                        '#3b82f6'
+                    ],
+                    borderWidth: 2,
+                    borderColor: '#ffffff'
+                }]
+            },
+            options: {
+                responsive: true,
+                plugins: {
+                    legend: {
+                        position: 'bottom',
+                        labels: {
+                            padding: 20,
+                            font: {
+                                size: 14
+                            }
+                        }
+                    },
+                    tooltip: {
+                        callbacks: {
+                            label: function(context) {
+                                const label = context.label || '';
+                                const value = context.parsed || 0;
+                                const total = context.dataset.data.reduce((a, b) => a + b, 0);
+                                const percentage = total > 0 ? ((value / total) * 100).toFixed(1) : 0;
+                                return `${label}: ${value} (${percentage}%)`;
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    </script>
+</body>
+</html>

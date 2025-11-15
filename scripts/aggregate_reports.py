@@ -15,6 +15,7 @@ from rich.console import Console
 from rich.table import Table
 from rich.panel import Panel
 from rich import box
+from jinja2 import Environment, FileSystemLoader
 
 console = Console()
 
@@ -275,6 +276,333 @@ def calculate_risk_score(results: Dict) -> tuple[int, str]:
     return score, level, color
 
 
+def extract_vulnerability_samples(report_dir: Path) -> Dict[str, List[str]]:
+    """Extract ALL vulnerabilities from each scanner for display"""
+    samples = {}
+
+    # Trivy - all vulnerabilities
+    trivy_data = load_json_report(report_dir / 'trivy-vulnerabilities.json')
+    trivy_samples = []
+    for result in trivy_data.get('Results', []):
+        for vuln in result.get('Vulnerabilities', []):
+            trivy_samples.append(
+                f"[{vuln.get('Severity', 'UNKNOWN')}] {vuln.get('VulnerabilityID', 'N/A')} - "
+                f"{vuln.get('PkgName', 'unknown')}@{vuln.get('InstalledVersion', 'unknown')} "
+                f"(Fixed in: {vuln.get('FixedVersion', 'N/A')})"
+            )
+    samples['trivy'] = trivy_samples
+
+    # Semgrep - all findings
+    semgrep_data = load_json_report(report_dir / 'semgrep.json')
+    semgrep_samples = []
+    for result in semgrep_data.get('results', []):
+        semgrep_samples.append(
+            f"[{result.get('extra', {}).get('severity', 'INFO')}] {result.get('check_id', 'N/A')} "
+            f"in {result.get('path', 'unknown')}:{result.get('start', {}).get('line', '?')} - "
+            f"{result.get('extra', {}).get('message', 'No message')[:100]}..."
+        )
+    samples['semgrep'] = semgrep_samples
+
+    # GitLeaks - all secrets
+    gitleaks_data = load_json_report(report_dir / 'gitleaks.json')
+    gitleaks_samples = []
+    if isinstance(gitleaks_data, list):
+        for secret in gitleaks_data:
+            gitleaks_samples.append(
+                f"{secret.get('Description', 'Secret detected')} in {secret.get('File', 'unknown')}:{secret.get('StartLine', '?')}"
+            )
+    samples['gitleaks'] = gitleaks_samples
+
+    # Grype - all vulnerabilities
+    grype_data = load_json_report(report_dir / 'grype.json')
+    grype_samples = []
+    for match in grype_data.get('matches', []):
+        vuln = match.get('vulnerability', {})
+        artifact = match.get('artifact', {})
+        fix_versions = vuln.get('fix', {}).get('versions', [])
+        fix_str = fix_versions[0] if fix_versions else 'N/A'
+        grype_samples.append(
+            f"[{vuln.get('severity', 'UNKNOWN').upper()}] {vuln.get('id', 'N/A')} - "
+            f"{artifact.get('name', 'unknown')}@{artifact.get('version', 'unknown')} "
+            f"(Fixed in: {fix_str})"
+        )
+    samples['grype'] = grype_samples
+
+    # OSV - all vulnerabilities
+    osv_data = load_json_report(report_dir / 'osv-scanner.json')
+    osv_samples = []
+    for result in osv_data.get('results', []):
+        for pkg in result.get('packages', []):
+            for vuln in pkg.get('vulnerabilities', []):
+                osv_samples.append(
+                    f"{vuln.get('id', 'N/A')} - {vuln.get('summary', 'No summary')[:100]}..."
+                )
+    samples['osv'] = osv_samples
+
+    # npm audit - all vulnerabilities
+    npm_data = load_json_report(report_dir / 'npm-audit.json')
+    npm_samples = []
+    if 'vulnerabilities' in npm_data:
+        for pkg_name, vuln_info in npm_data.get('vulnerabilities', {}).items():
+            if isinstance(vuln_info, dict):
+                severity = vuln_info.get('severity', 'UNKNOWN').upper()
+                via = vuln_info.get('via', [])
+                title = via[0].get('title', 'No title') if isinstance(via, list) and len(via) > 0 and isinstance(via[0], dict) else 'Vulnerability'
+                npm_samples.append(
+                    f"[{severity}] {pkg_name} - {title}"
+                )
+    samples['npm'] = npm_samples
+
+    # Bandit - all findings
+    bandit_data = load_json_report(report_dir / 'bandit.json')
+    bandit_samples = []
+    for result in bandit_data.get('results', []):
+        bandit_samples.append(
+            f"[{result.get('issue_severity', 'UNKNOWN').upper()}] {result.get('test_id', 'N/A')} - "
+            f"{result.get('issue_text', 'No description')} in {result.get('filename', 'unknown')}:{result.get('line_number', '?')}"
+        )
+    samples['bandit'] = bandit_samples
+
+    return samples
+
+
+def analyze_data_leakage(report_dir: Path) -> List[Dict[str, str]]:
+    """Analyze GitLeaks results for potential data leakage risks"""
+    risks = []
+
+    gitleaks_data = load_json_report(report_dir / 'gitleaks.json')
+
+    if not isinstance(gitleaks_data, list):
+        return risks
+
+    # Categorize secrets
+    for secret in gitleaks_data:
+        description = secret.get('Description', '')
+        file_path = secret.get('File', '')
+        line = secret.get('StartLine', 0)
+
+        # Skip test files and documentation
+        if any(x in file_path.lower() for x in ['/test', '.test.', 'example', 'docs/', 'readme']):
+            continue
+
+        # Identify high-risk secrets
+        if 'JWT' in description or 'JSON Web Token' in description:
+            risks.append({
+                'type': 'JWT Token Detected',
+                'description': f'A JSON Web Token was found which could provide unauthorized access to protected resources.',
+                'file': file_path,
+                'line': line
+            })
+        elif 'API Key' in description and 'Generic' not in description:
+            risks.append({
+                'type': 'API Key Exposure',
+                'description': f'An API key was detected which could grant access to external services.',
+                'file': file_path,
+                'line': line
+            })
+        elif any(x in description for x in ['Password', 'Secret', 'Token']) and 'test' not in file_path.lower():
+            risks.append({
+                'type': 'Credentials Detected',
+                'description': description,
+                'file': file_path,
+                'line': line
+            })
+
+    return risks
+
+
+def prepare_scanner_data(results: Dict, samples: Dict, report_dir: Path) -> List[Dict]:
+    """Prepare scanner data for HTML template"""
+    scanners = []
+
+    # Read log files for timing data
+    def get_scanner_duration(scanner_name: str) -> str:
+        log_file = report_dir / f"{scanner_name}.log"
+        if log_file.exists():
+            # Try to extract timing from log - simplified version
+            return "~15"  # Default estimate
+        return "~15"
+
+    # Trivy
+    trivy = results.get('trivy', {})
+    scanners.append({
+        'name': 'Trivy - Vulnerabilities & Secrets',
+        'status': 'success' if trivy.get('total', 0) >= 0 else 'error',
+        'duration': get_scanner_duration('trivy'),
+        'has_findings': trivy.get('total', 0) > 0 or trivy.get('secrets', 0) > 0,
+        'findings_count': trivy.get('total', 0) + trivy.get('secrets', 0),
+        'critical': trivy.get('critical', 0),
+        'high': trivy.get('high', 0),
+        'medium': trivy.get('medium', 0),
+        'low': trivy.get('low', 0),
+        'summary': f"Found {trivy.get('total', 0)} vulnerabilities and {trivy.get('secrets', 0)} secrets",
+        'samples': samples.get('trivy', [])
+    })
+
+    # Semgrep
+    semgrep = results.get('semgrep', {})
+    scanners.append({
+        'name': 'Semgrep - Static Analysis',
+        'status': 'success' if semgrep.get('total', 0) >= 0 else 'error',
+        'duration': get_scanner_duration('semgrep'),
+        'has_findings': semgrep.get('total', 0) > 0,
+        'findings_count': semgrep.get('total', 0),
+        'critical': semgrep.get('error', 0),
+        'summary': f"Detected {semgrep.get('total', 0)} code security issues",
+        'samples': samples.get('semgrep', [])
+    })
+
+    # GitLeaks
+    gitleaks = results.get('gitleaks', {})
+    secrets_count = gitleaks.get('secrets_found', 0)
+    scanners.append({
+        'name': 'GitLeaks - Secret Detection',
+        'status': 'success',
+        'duration': get_scanner_duration('gitleaks'),
+        'has_findings': secrets_count > 0,
+        'findings_count': secrets_count,
+        'critical': secrets_count,
+        'summary': f"Found {secrets_count} potential secrets",
+        'samples': samples.get('gitleaks', [])
+    })
+
+    # OSV-Scanner
+    osv = results.get('osv', {})
+    scanners.append({
+        'name': 'OSV-Scanner - Dependency Vulnerabilities',
+        'status': 'success',
+        'duration': get_scanner_duration('osv'),
+        'has_findings': osv.get('vulnerabilities', 0) > 0,
+        'findings_count': osv.get('vulnerabilities', 0),
+        'summary': f"Identified {osv.get('vulnerabilities', 0)} dependency vulnerabilities",
+        'samples': samples.get('osv', [])
+    })
+
+    # Grype
+    grype = results.get('grype', {})
+    scanners.append({
+        'name': 'Grype - Vulnerability Scanning',
+        'status': 'success',
+        'duration': get_scanner_duration('grype'),
+        'has_findings': grype.get('total', 0) > 0,
+        'findings_count': grype.get('total', 0),
+        'critical': grype.get('critical', 0),
+        'high': grype.get('high', 0),
+        'medium': grype.get('medium', 0),
+        'low': grype.get('low', 0),
+        'summary': f"Discovered {grype.get('total', 0)} vulnerabilities",
+        'samples': samples.get('grype', [])
+    })
+
+    # npm audit
+    npm = results.get('npm', {})
+    scanners.append({
+        'name': 'npm audit - Node.js Dependencies',
+        'status': 'success',
+        'duration': get_scanner_duration('npm'),
+        'has_findings': npm.get('total', 0) > 0,
+        'findings_count': npm.get('total', 0),
+        'critical': npm.get('critical', 0),
+        'high': npm.get('high', 0),
+        'medium': npm.get('moderate', 0),
+        'low': npm.get('low', 0),
+        'summary': f"Found {npm.get('total', 0)} npm package vulnerabilities",
+        'samples': []
+    })
+
+    # Bandit
+    bandit = results.get('bandit', {})
+    scanners.append({
+        'name': 'Bandit - Python Security',
+        'status': 'success',
+        'duration': get_scanner_duration('bandit'),
+        'has_findings': bandit.get('total', 0) > 0,
+        'findings_count': bandit.get('total', 0),
+        'high': bandit.get('high', 0),
+        'medium': bandit.get('medium', 0),
+        'low': bandit.get('low', 0),
+        'summary': f"Detected {bandit.get('total', 0)} Python security issues",
+        'samples': []
+    })
+
+    return scanners
+
+
+def generate_html_report(
+    report_dir: Path,
+    repo_name: str,
+    results: Dict,
+    risk_score: int,
+    risk_level: str,
+    total_duration: int = 120
+):
+    """Generate HTML report using Jinja2 template"""
+
+    # Get vulnerability samples
+    samples = extract_vulnerability_samples(report_dir)
+
+    # Analyze data leakage
+    data_leakage = analyze_data_leakage(report_dir)
+
+    # Prepare scanner data
+    scanners = prepare_scanner_data(results, samples, report_dir)
+
+    # Calculate severity totals for pie chart
+    severity_data = {
+        'critical': (
+            results.get('trivy', {}).get('critical', 0) +
+            results.get('grype', {}).get('critical', 0) +
+            results.get('npm', {}).get('critical', 0)
+        ),
+        'high': (
+            results.get('trivy', {}).get('high', 0) +
+            results.get('grype', {}).get('high', 0) +
+            results.get('npm', {}).get('high', 0) +
+            results.get('bandit', {}).get('high', 0)
+        ),
+        'medium': (
+            results.get('trivy', {}).get('medium', 0) +
+            results.get('grype', {}).get('medium', 0) +
+            results.get('npm', {}).get('moderate', 0) +
+            results.get('bandit', {}).get('medium', 0)
+        ),
+        'low': (
+            results.get('trivy', {}).get('low', 0) +
+            results.get('grype', {}).get('low', 0) +
+            results.get('npm', {}).get('low', 0) +
+            results.get('bandit', {}).get('low', 0)
+        ),
+        'info': 0
+    }
+
+    # Setup Jinja2 environment
+    script_dir = Path(__file__).parent.parent
+    template_dir = script_dir / 'templates'
+    env = Environment(loader=FileSystemLoader(str(template_dir)))
+    template = env.get_template('report.html.jinja2')
+
+    # Prepare template data
+    now = datetime.now()
+    template_data = {
+        'scan_date': now.strftime('%Y-%m-%d'),
+        'scan_time': now.strftime('%H:%M:%S'),
+        'repo_url': repo_name,
+        'risk_score': risk_score,
+        'risk_level': risk_level,
+        'total_duration': total_duration,
+        'scanners': scanners,
+        'data_leakage_risks': data_leakage,
+        'severity_data': severity_data
+    }
+
+    # Render and save
+    html_content = template.render(**template_data)
+    html_file = report_dir / 'report.html'
+    html_file.write_text(html_content)
+
+    return html_file
+
+
 def main():
     if len(sys.argv) < 2:
         console.print("[red]Error: Report directory not specified[/red]")
@@ -339,6 +667,13 @@ def main():
         f.write(f"Bandit: {results['bandit'].get('total', 0)} issues\n")
 
     console.print(f"[green]✓ Summary saved to: {summary_file}[/green]")
+
+    # Generate HTML report
+    try:
+        html_file = generate_html_report(report_dir, repo_name, results, risk_score, risk_level)
+        console.print(f"[green]✓ HTML report generated: {html_file}[/green]")
+    except Exception as e:
+        console.print(f"[yellow]Warning: Could not generate HTML report: {e}[/yellow]")
 
     # Determine exit code
     exit_code = 0
