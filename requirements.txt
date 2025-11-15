@@ -1,0 +1,16 @@
+# Core dependencies for library-validator pipeline
+
+# JSON/YAML parsing
+pyyaml>=6.0.1
+
+# HTML report generation
+jinja2>=3.1.2
+
+# Terminal output formatting
+rich>=13.7.0
+
+# CLI framework (if we add CLI interface later)
+click>=8.1.7
+
+# Date/time handling
+python-dateutil>=2.8.2
