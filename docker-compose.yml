@@ -4,7 +4,7 @@ services:
     image: aquasec/trivy:latest
     volumes:
       - ./target-repo:/scan:ro
-      - ./reports:/reports
+      - ${REPORT_DIR:-./reports}:/reports
       - trivy-cache:/root/.cache/
     command:
       - fs
@@ -20,7 +20,7 @@ services:
     container_name: semgrep-scanner
     volumes:
       - ./target-repo:/src:ro
-      - ./reports:/reports
+      - ${REPORT_DIR:-./reports}:/reports
     command:
       - semgrep
       - scan
@@ -36,7 +36,7 @@ services:
     container_name: gitleaks-scanner
     volumes:
       - ./target-repo:/scan:ro
-      - ./reports:/reports
+      - ${REPORT_DIR:-./reports}:/reports
     command:
       - detect
       - --source=/scan
@@ -51,7 +51,7 @@ services:
     container_name: osv-scanner
     volumes:
       - ./target-repo:/scan:ro
-      - ./reports:/reports
+      - ${REPORT_DIR:-./reports}:/reports
     command:
       - --format=json
       - --output=/reports/osv-scanner.json
@@ -63,7 +63,7 @@ services:
     container_name: syft-scanner
     volumes:
       - ./target-repo:/scan:ro
-      - ./reports:/reports
+      - ${REPORT_DIR:-./reports}:/reports
     command:
       - scan
       - dir:/scan
@@ -76,7 +76,7 @@ services:
     container_name: grype-scanner
     volumes:
       - ./target-repo:/scan:ro
-      - ./reports:/reports
+      - ${REPORT_DIR:-./reports}:/reports
       - grype-cache:/tmp/grype
     command:
       - dir:/scan
@@ -89,7 +89,7 @@ services:
     container_name: npm-audit-scanner
     volumes:
       - ./target-repo:/app:ro
-      - ./reports:/reports
+      - ${REPORT_DIR:-./reports}:/reports
     working_dir: /tmp/workspace
     command: sh -c "
       if [ -f /app/package.json ]; then
@@ -106,7 +106,7 @@ services:
     container_name: safety-scanner
     volumes:
       - ./target-repo:/app:ro
-      - ./reports:/reports
+      - ${REPORT_DIR:-./reports}:/reports
     working_dir: /tmp/workspace
     command: sh -c "
       pip install --quiet safety &&
@@ -124,7 +124,7 @@ services:
     container_name: bandit-scanner
     volumes:
       - ./target-repo:/scan:ro
-      - ./reports:/reports
+      - ${REPORT_DIR:-./reports}:/reports
     command: sh -c "
       pip install --quiet bandit[toml] &&
       bandit -r /scan -f json -o /reports/bandit.json || true
@@ -136,7 +136,7 @@ services:
     container_name: checkov-scanner
     volumes:
       - ./target-repo:/scan:ro
-      - ./reports:/reports
+      - ${REPORT_DIR:-./reports}:/reports
     command:
       - --directory=/scan
       - --output=json

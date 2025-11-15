@@ -38,6 +38,9 @@ fi
 mkdir -p "${TARGET_DIR}"
 mkdir -p "${REPORT_DIR}"
 
+# Export REPORT_DIR for docker-compose
+export REPORT_DIR
+
 # Clone or copy repository
 echo -e "${YELLOW}📦 Preparing repository...${NC}"
 rm -rf "${TARGET_DIR}"/*
