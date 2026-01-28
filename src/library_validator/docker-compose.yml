@@ -1,0 +1,147 @@
+services:
+  # Trivy - Vulnerability & Secrets Scanner
+  trivy:
+    image: aquasec/trivy:latest
+    volumes:
+      - ./target-repo:/scan:ro
+      - ${REPORT_DIR:-./reports}:/reports
+      - trivy-cache:/root/.cache/
+    command:
+      - fs
+      - /scan
+      - --format=json
+      - --output=/reports/trivy-vulnerabilities.json
+      - --scanners=vuln,secret,misconfig
+      - --severity=UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL
+
+  # Semgrep - Static Application Security Testing (SAST)
+  semgrep:
+    image: semgrep/semgrep:latest
+    container_name: semgrep-scanner
+    volumes:
+      - ./target-repo:/src:ro
+      - ${REPORT_DIR:-./reports}:/reports
+    command:
+      - semgrep
+      - scan
+      - /src
+      - --config=p/security-audit
+      - --json
+      - --output=/reports/semgrep.json
+      - --metrics=off
+
+  # GitLeaks - Secret Detection
+  gitleaks:
+    image: zricethezav/gitleaks:latest
+    container_name: gitleaks-scanner
+    volumes:
+      - ./target-repo:/scan:ro
+      - ${REPORT_DIR:-./reports}:/reports
+    command:
+      - detect
+      - --source=/scan
+      - --report-format=json
+      - --report-path=/reports/gitleaks.json
+      - --no-git
+      - --verbose
+
+  # OSV-Scanner - Open Source Vulnerability Scanner
+  osv-scanner:
+    image: ghcr.io/google/osv-scanner:latest
+    container_name: osv-scanner
+    volumes:
+      - ./target-repo:/scan:ro
+      - ${REPORT_DIR:-./reports}:/reports
+    command:
+      - --format=json
+      - --output=/reports/osv-scanner.json
+      - /scan
+
+  # Syft - SBOM (Software Bill of Materials) Generator
+  syft:
+    image: anchore/syft:latest
+    container_name: syft-scanner
+    volumes:
+      - ./target-repo:/scan:ro
+      - ${REPORT_DIR:-./reports}:/reports
+    command:
+      - scan
+      - dir:/scan
+      - -o=json=/reports/sbom.json
+      - -o=spdx-json=/reports/sbom-spdx.json
+
+  # Grype - Vulnerability Scanner (works with Syft SBOM)
+  grype:
+    image: anchore/grype:latest
+    container_name: grype-scanner
+    volumes:
+      - ./target-repo:/scan:ro
+      - ${REPORT_DIR:-./reports}:/reports
+      - grype-cache:/tmp/grype
+    command:
+      - dir:/scan
+      - -o=json
+      - --file=/reports/grype.json
+
+  # npm audit (for Node.js projects)
+  npm-audit:
+    image: node:20-alpine
+    container_name: npm-audit-scanner
+    volumes:
+      - ./target-repo:/app:ro
+      - ${REPORT_DIR:-./reports}:/reports
+    working_dir: /tmp/workspace
+    command: sh -c "
+      if [ -f /app/package.json ]; then
+        cp -r /app/* . &&
+        npm audit --json > /reports/npm-audit.json 2>&1 || true;
+      else
+        echo '{\"error\":\"No package.json found\"}' > /reports/npm-audit.json;
+      fi
+      "
+
+  # Python Safety Check (for Python projects)
+  safety-check:
+    image: python:3.11-alpine
+    container_name: safety-scanner
+    volumes:
+      - ./target-repo:/app:ro
+      - ${REPORT_DIR:-./reports}:/reports
+    working_dir: /tmp/workspace
+    command: sh -c "
+      pip install --quiet safety &&
+      if [ -f /app/requirements.txt ]; then
+        cp /app/requirements.txt . &&
+        safety check --json --file requirements.txt > /reports/safety.json 2>&1 || true;
+      else
+        echo '{\"error\":\"No requirements.txt found\"}' > /reports/safety.json;
+      fi
+      "
+
+  # Bandit - Python Security Linter
+  bandit:
+    image: python:3.11-alpine
+    container_name: bandit-scanner
+    volumes:
+      - ./target-repo:/scan:ro
+      - ${REPORT_DIR:-./reports}:/reports
+    command: sh -c "
+      pip install --quiet bandit[toml] &&
+      bandit -r /scan -f json -o /reports/bandit.json || true
+      "
+
+  # Checkov - Infrastructure as Code Security Scanner
+  checkov:
+    image: bridgecrew/checkov:latest
+    container_name: checkov-scanner
+    volumes:
+      - ./target-repo:/scan:ro
+      - ${REPORT_DIR:-./reports}:/reports
+    command:
+      - --directory=/scan
+      - --output=json
+      - --output-file-path=/reports
+
+volumes:
+  trivy-cache:
+  grype-cache:
